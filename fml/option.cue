@@ -275,7 +275,7 @@ options: [string]: #Option
 // Definitions
 
 options: {
-	[Name=string]: id: Name
+	[string]~(Name,_): id: Name
 
 	custom_setting: #Option & {
 		spec: {

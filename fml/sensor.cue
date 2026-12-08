@@ -17,7 +17,7 @@ sensors: [string]: #Sensor
 // Definitions
 
 sensors: {
-	[Name=string]: id: Name
+	[string]~(Name,_): id: Name
 
 	x_trans_cmos: #Sensor & {
 		spec: name: "X-Trans CMOS"

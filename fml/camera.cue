@@ -140,7 +140,7 @@ cameras: [string]: #Camera
 // Definitions
 
 cameras: {
-	[Name=string]: id: Name
+	[string]~(Name,_): id: Name
 
 	x_e1: #Camera & {
 		spec: {

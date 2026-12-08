@@ -17,7 +17,7 @@ processors: [string]: #Processor
 // Definitions
 
 processors: {
-	[Name=string]: id: Name
+	[string]~(Name,_): id: Name
 
 	exr_processor_pro: #Processor & {
 		spec: name: "EXR Processor Pro"
