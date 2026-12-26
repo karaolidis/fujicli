@@ -6,68 +6,33 @@ use rusb::{GlobalContext, constants::LIBUSB_CLASS_IMAGE};
 
 use crate::{
     CoreError, CoreResult, UsbId,
-    ptp::{CommandCode, ContainerCode, ContainerInfo, ContainerType, PtpError, ResponseCode},
-    usb::FUJIFILM_VENDOR_ID,
+    ptp::{
+        CommandCode, ContainerCode, ContainerInfo, ContainerType, PtpError, ResponseCode,
+        transport::enumerate::{self, UsbDevice},
+    },
 };
 
 const SESSION: u32 = 1;
 
-pub struct Device {
-    inner: rusb::Device<GlobalContext>,
-    usb_id: UsbId,
-    serial: Option<String>,
-}
+pub struct Device(UsbDevice);
 
 pub fn devices() -> CoreResult<Vec<Device>> {
-    let mut devices = Vec::new();
-
-    for device in rusb::devices()?.iter() {
-        let descriptor = device.device_descriptor()?;
-        let usb_id = UsbId {
-            vendor: descriptor.vendor_id(),
-            product: descriptor.product_id(),
-        };
-
-        if usb_id.vendor != FUJIFILM_VENDOR_ID {
-            continue;
-        }
-
-        let serial = read_serial(&device, &descriptor);
-        trace!("Found USB device {device:x?} ({usb_id}, serial {serial:?})");
-        devices.push(Device {
-            inner: device,
-            usb_id,
-            serial,
-        });
-    }
-
-    Ok(devices)
-}
-
-fn read_serial(
-    device: &rusb::Device<GlobalContext>,
-    descriptor: &rusb::DeviceDescriptor,
-) -> Option<String> {
-    device
-        .open()
-        .and_then(|handle| handle.read_serial_number_string_ascii(descriptor))
-        .inspect_err(|e| debug!("Could not read serial number of {device:x?}: {e}"))
-        .ok()
+    Ok(enumerate::devices()?.into_iter().map(Device).collect())
 }
 
 impl Device {
     #[must_use]
     pub const fn usb_id(&self) -> UsbId {
-        self.usb_id
+        self.0.usb_id
     }
 
     #[must_use]
     pub fn serial(&self) -> Option<&str> {
-        self.serial.as_deref()
+        self.0.serial.as_deref()
     }
 
     pub fn open(&self, chunk_size: NonZeroU32) -> CoreResult<Transport> {
-        let config_descriptor = self.inner.active_config_descriptor()?;
+        let config_descriptor = self.0.inner.active_config_descriptor()?;
         let interface_descriptor = config_descriptor
             .interfaces()
             .flat_map(|i| i.descriptors())
@@ -91,7 +56,7 @@ impl Device {
         let bulk_out = find_endpoint(rusb::Direction::Out)?;
         debug!("Found bulk endpoints");
 
-        let handle = self.inner.open()?;
+        let handle = self.0.inner.open()?;
         handle.claim_interface(interface)?;
         debug!("Claimed interface");
 

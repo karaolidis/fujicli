@@ -33,6 +33,27 @@ thiserror.workspace = true
 [target.'cfg(not(windows))'.dependencies]
 rusb.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+block2.workspace = true
+objc2.workspace = true
+objc2-core-foundation = { workspace = true, features = ["std", "CFDate", "CFRunLoop"] }
+objc2-foundation = { workspace = true, features = [
+    "std",
+    "NSArray",
+    "NSData",
+    "NSDictionary",
+    "NSError",
+    "NSString",
+] }
+objc2-image-capture-core = { workspace = true, features = [
+    "std",
+    "block2",
+    "ICCameraDevice",
+    "ICDevice",
+    "ICDeviceBrowser",
+    "ImageCaptureConstants",
+] }
+
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
     "Win32_Devices_PortableDevices",

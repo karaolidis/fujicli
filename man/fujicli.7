@@ -99,6 +99,8 @@ The camera appears as a PTP device on USB.
 claims its interface, opens a PTP session, and exchanges command, data, and
 response containers over the bulk endpoints.
 On Windows it instead goes through the stock MTP driver.
+On macOS, where the system claims every PTP camera, it goes through
+ImageCaptureCore.
 Large transfers are split into chunks of at most the camera's
 .Va chunk_size .
 Most of what follows uses Fujifilm's vendor extensions to PTP: vendor device
