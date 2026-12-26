@@ -1,9 +1,12 @@
-//! PTP transports: libusb on Linux and WPD on Windows.
+//! PTP transports: libusb on Linux, WPD on Windows and `ImageCaptureCore` on
+//! macOS.
 //!
 //! Every backend exports the same items. A `Transport` stays on the thread
 //! that opened it.
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod icc;
+#[cfg(not(any(windows, target_os = "macos")))]
 mod libusb;
 #[cfg(not(windows))]
 mod usb;
@@ -14,7 +17,9 @@ use std::num::NonZeroU32;
 
 use log::trace;
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+use icc as imp;
+#[cfg(not(any(windows, target_os = "macos")))]
 use libusb as imp;
 #[cfg(windows)]
 use wpd as imp;
