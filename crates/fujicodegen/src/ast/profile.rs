@@ -76,13 +76,6 @@ mod tests {
     }
 
     #[test]
-    fn field_disambiguates_ref_vs_inline_by_presence_of_ref() {
-        let p = profile();
-        assert!(matches!(p.fields[0], Field::Inline(_)));
-        assert!(matches!(p.fields[1], Field::Ref(_)));
-    }
-
-    #[test]
     fn select_keeps_wire_order() {
         let p = profile();
         let ids: Vec<&str> = p

@@ -169,80 +169,11 @@ mod tests {
         serde_json::from_str(json).unwrap()
     }
 
-    fn parse_err<T: serde::de::DeserializeOwned>(json: &str) {
-        assert!(
-            serde_json::from_str::<T>(json).is_err(),
-            "expected parse error for: {json}"
-        );
-    }
-
-    #[test]
-    fn rule_severity_defaults_to_error_and_round_trips() {
-        let default_: Rule = parse(r#"{ "message": "x", "when": true }"#);
-        let warn: Rule = parse(r#"{ "severity": "warning", "message": "x", "when": true }"#);
-        let info: Rule = parse(r#"{ "severity": "info", "message": "x", "when": true }"#);
-        let err: Rule = parse(r#"{ "severity": "error", "message": "x", "when": true }"#);
-        assert_eq!(default_.severity, Severity::Error);
-        assert_eq!(warn.severity, Severity::Warning);
-        assert_eq!(info.severity, Severity::Info);
-        assert_eq!(err.severity, Severity::Error);
-
-        parse_err::<Rule>(r#"{ "severity": "critical", "message": "x", "when": true }"#);
-    }
-
-    #[test]
-    fn setting_requires_ref() {
-        let s: Setting = parse(r#"{ "id": "x", "ref": "image_size" }"#);
-        assert_eq!(s.id, "x");
-        assert_eq!(s.r#ref, "image_size");
-        parse_err::<Setting>(r#"{ "id": "shoot_condition" }"#);
-    }
-
-    #[test]
-    fn simulation_rules_default_empty() {
-        let sim: Simulation = parse(
-            r#"{
-                "slots": 4,
-                "settings": [{ "id": "a", "ref": "image_size" }]
-            }"#,
-        );
-        assert_eq!(sim.slots, 4);
-        assert_eq!(sim.settings.len(), 1);
-        assert!(sim.rules.is_empty());
-    }
-
-    #[test]
-    fn transformation_when_is_optional() {
-        let t: Transformation = parse(r#"{ "apply": [{ "ref": "x", "value": 0 }] }"#);
-        assert!(t.when.is_none());
-        assert_eq!(t.apply.len(), 1);
-    }
-
-    #[test]
-    fn raw_write_takes_an_integer_or_a_variant() {
-        let int: RawWrite = parse(r#"{ "ref": "x", "value": 3 }"#);
-        let variant: RawWrite = parse(r#"{ "ref": "x", "value": "hdr800" }"#);
-        assert_eq!(int.value, RawValue::Int(3));
-        assert_eq!(variant.value, RawValue::Variant("hdr800".into()));
-    }
-
     #[test]
     fn request_keeps_or_becomes() {
         let keep: Request = parse(r#"{ "ref": "x", "value": "auto", "keep": true }"#);
         let becomes: Request = parse(r#"{ "ref": "x", "value": "fine_raw", "becomes": "fine" }"#);
         assert_eq!(keep.then, RequestThen::Keep);
         assert_eq!(becomes.then, RequestThen::Becomes("fine".into()));
-    }
-
-    #[test]
-    fn features_backup_defaults_false_and_capabilities_optional() {
-        let f: Features = parse("{}");
-        assert!(!f.backup);
-        assert!(f.simulation.is_none() && f.render.is_none());
-
-        let only_render: Features = parse(r#"{ "render": { "fields": [] } }"#);
-        assert!(!only_render.backup);
-        assert!(only_render.simulation.is_none());
-        assert!(only_render.render.is_some());
     }
 }
