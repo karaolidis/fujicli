@@ -18,6 +18,7 @@ pub struct FujiOption {
 pub struct Codegen {
     pub skip: bool,
     pub flaky: bool,
+    pub resets: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]

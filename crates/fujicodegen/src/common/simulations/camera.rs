@@ -73,10 +73,22 @@ fn generate_one(
     let presence_info = PresenceDag::from_rules(&effective_rules);
 
     let nodes: Vec<&str> = simulation.settings.iter().map(|s| s.id.as_str()).collect();
+    let resets = nodes
+        .iter()
+        .filter_map(|&from| Some((from, settings[from].option?)))
+        .flat_map(|(from, option)| {
+            option
+                .codegen
+                .resets
+                .iter()
+                .map(move |to| (from, to.as_str()))
+        })
+        .filter(|(_, to)| nodes.contains(to));
     let edges: Vec<(&str, &str)> = presence_info
         .edges
         .iter()
         .map(|(from, to)| (from.as_str(), to.as_str()))
+        .chain(resets)
         .collect();
 
     let write_order: Vec<String> = Dag::new(nodes, edges)

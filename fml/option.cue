@@ -263,8 +263,9 @@ options: [string]: #Option
 	}
 
 	#Codegen: {
-		skip?:  true
-		flaky?: true
+		skip?:   true
+		flaky?:  true
+		resets?: [...#RefOption]
 	}
 }
 
@@ -631,6 +632,7 @@ options: {
 	}
 
 	white_balance_temperature: #Option & {
+		codegen: resets: ["white_balance_shift_red", "white_balance_shift_blue"]
 		spec: {
 			name:     "White Balance Temperature"
 			category: "White Balance"
