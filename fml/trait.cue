@@ -39,9 +39,10 @@ _traits: [
 				{ref: "color_chrome_effect"},
 				{ref: "color_chrome_fx_blue"},
 				{ref: "white_balance"},
+				// Changing the temperature zeroes the shift, so it is written first.
+				{ref: "white_balance_temperature"},
 				{ref: "white_balance_shift_red"},
 				{ref: "white_balance_shift_blue"},
-				{ref: "white_balance_temperature"},
 				{ref: "highlight_tone"},
 				{ref: "shadow_tone"},
 				{ref: "color"},

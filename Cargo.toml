@@ -18,6 +18,7 @@ license = "AGPL-3.0-or-later"
 
 [workspace.dependencies]
 anyhow = "1.0.102"
+block2 = "0.6.2"
 byteorder = "1.5.0"
 clap = "4.6.1"
 derive_more = "2.1.1"
@@ -29,6 +30,10 @@ heck = "0.5.0"
 log = "0.4.32"
 log4rs = "1.4.0"
 num_enum = "0.7.6"
+objc2 = "0.6.5"
+objc2-core-foundation = { version = "0.3.2", default-features = false }
+objc2-foundation = { version = "0.3.2", default-features = false }
+objc2-image-capture-core = { version = "0.3.2", default-features = false }
 prettyplease = "0.2.37"
 proc-macro2 = "1.0.106"
 ptp-cursor = { path = "crates/ptp-cursor" }
