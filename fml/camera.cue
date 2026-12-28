@@ -870,6 +870,24 @@ cameras: {
 						when: not: {ref: "color_space", in: ["srgb", "adobe_rgb"]}
 					},
 				]
+				simulation: [
+					{
+						message: "Image Quality value is not supported by this camera."
+						when: not: {ref: "image_quality", in: ["fine_raw", "fine", "normal_raw", "normal", "raw"]}
+					},
+					{
+						message: "White Balance value is not supported by this camera."
+						when: not: {ref: "white_balance", in: ["white_priority", "auto", "ambience_priority", "custom1", "custom2", "custom3", "temperature", "daylight", "shade", "fluorescent1", "fluorescent2", "fluorescent3", "incandescent", "underwater"]}
+					},
+					{
+						message: "Dynamic Range value is not supported by this camera."
+						when: not: {ref: "dynamic_range", in: ["auto", "hdr100", "hdr200", "hdr400"]}
+					},
+					{
+						message: "Dynamic Range Priority value is not supported by this camera."
+						when: not: {ref: "dynamic_range_priority", in: ["auto", "strong", "weak", "off"]}
+					},
+				]
 				render: [
 					{
 						message: "File Type value is not supported by this camera."
@@ -906,6 +924,12 @@ cameras: {
 
 			features: {
 				backup: true
+
+				simulation: {
+					slots:    7
+					settings: _template.simulation.settings
+					rules: list.Concat([_pins.common, _pins.simulation, _template.simulation.rules])
+				}
 
 				render: {
 					fields: list.Concat([_template.render.fields, ["portrait_enhancer"]])
