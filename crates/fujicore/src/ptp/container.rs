@@ -3,6 +3,8 @@ use std::{
     io::{self, Cursor},
 };
 
+#[cfg(not(windows))]
+use log::warn;
 use num_enum::{IntoPrimitive, TryFromPrimitive};
 use ptp_cursor::{PtpDeserialize, PtpSerialize, Read};
 use ptp_macro::{PtpDeserialize, PtpSerialize};
@@ -179,4 +181,122 @@ pub enum ContainerType {
     Data = 2,
     Response = 3,
     Event = 4,
+}
+
+#[cfg(not(windows))]
+pub(crate) fn command_container(
+    code: CommandCode,
+    params: &[u32],
+    transaction_id: u32,
+) -> CoreResult<Vec<u8>> {
+    let info = ContainerInfo::new(
+        ContainerType::Command,
+        code,
+        transaction_id,
+        size_of_val(params),
+    )?;
+    let mut container = info.try_into_ptp().map_err(PtpError::from)?;
+    for param in params {
+        param
+            .try_write_ptp(&mut container)
+            .map_err(PtpError::from)?;
+    }
+    Ok(container)
+}
+
+#[cfg(not(windows))]
+pub(crate) fn check_response(info: &ContainerInfo, transaction_id: u32) -> CoreResult<()> {
+    if info.kind != ContainerType::Response {
+        return Err(PtpError::Malformed(format!(
+            "expected a response container, got {:?}",
+            info.kind
+        ))
+        .into());
+    }
+
+    if info.transaction_id != transaction_id {
+        warn!(
+            "PTP transaction ID mismatch: got {}, expected {transaction_id}",
+            info.transaction_id
+        );
+    }
+
+    match info.code {
+        ContainerCode::Response(code) => response_result(code),
+        ContainerCode::Command(code) => Err(PtpError::Malformed(format!(
+            "response container carried command code {code:?}"
+        ))
+        .into()),
+    }
+}
+
+pub(crate) fn response_result(code: ResponseCode) -> CoreResult<()> {
+    match code {
+        ResponseCode::Ok => Ok(()),
+        code => Err(PtpError::Response(code).into()),
+    }
+}
+
+#[cfg(all(test, not(windows)))]
+mod tests {
+    use ptp_cursor::PtpDeserialize;
+
+    use super::{CommandCode, ContainerInfo, ResponseCode, check_response, command_container};
+    use crate::{CoreError, CoreResult, ptp::PtpError};
+
+    fn check(response: &[u8]) -> CoreResult<()> {
+        let info = ContainerInfo::try_from_ptp(response).map_err(PtpError::from)?;
+        check_response(&info, 7)
+    }
+
+    #[test]
+    fn builds_a_command_container() {
+        let container =
+            command_container(CommandCode::GetDevicePropValue, &[0xD16E], 7).expect("container");
+        assert_eq!(
+            container,
+            [16, 0, 0, 0, 1, 0, 0x15, 0x10, 7, 0, 0, 0, 0x6E, 0xD1, 0, 0]
+        );
+    }
+
+    #[test]
+    fn accepts_an_ok_response() {
+        assert!(check(&[12, 0, 0, 0, 3, 0, 0x01, 0x20, 7, 0, 0, 0]).is_ok());
+    }
+
+    #[test]
+    fn reports_the_code_of_a_rejection() {
+        let result = check(&[12, 0, 0, 0, 3, 0, 0x02, 0x20, 7, 0, 0, 0]);
+        assert!(matches!(
+            result,
+            Err(CoreError::Ptp(PtpError::Response(
+                ResponseCode::GeneralError
+            )))
+        ));
+    }
+
+    #[test]
+    fn rejects_truncated_responses() {
+        for response in [&[][..], &[12, 0, 0, 0, 3, 0]] {
+            assert!(check(response).is_err(), "{response:?}");
+        }
+    }
+
+    #[test]
+    fn rejects_a_container_of_the_wrong_kind() {
+        let result = check(&[12, 0, 0, 0, 2, 0, 0x01, 0x20, 7, 0, 0, 0]);
+        assert!(matches!(
+            result,
+            Err(CoreError::Ptp(PtpError::Malformed(_)))
+        ));
+    }
+
+    #[test]
+    fn rejects_a_command_code_in_a_response() {
+        let result = check(&[12, 0, 0, 0, 3, 0, 0x15, 0x10, 7, 0, 0, 0]);
+        assert!(matches!(
+            result,
+            Err(CoreError::Ptp(PtpError::Malformed(_)))
+        ));
+    }
 }

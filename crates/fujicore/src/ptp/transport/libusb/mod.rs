@@ -4,11 +4,11 @@ use log::{debug, error, trace, warn};
 use ptp_cursor::{PtpDeserialize, PtpSerialize};
 use rusb::{GlobalContext, constants::LIBUSB_CLASS_IMAGE};
 
-use super::Device;
 pub use super::usb::{Locator, serial};
+use super::{Device, Phase};
 use crate::{
     CoreError, CoreResult, UsbId,
-    ptp::{CommandCode, ContainerCode, ContainerInfo, ContainerType, PtpError, ResponseCode},
+    ptp::{CommandCode, ContainerInfo, ContainerType, PtpError, check_response, command_container},
 };
 
 const SESSION: u32 = 1;
@@ -54,11 +54,11 @@ pub fn open(device: &Device, chunk_size: NonZeroU32) -> CoreResult<Transport> {
         bulk_in,
         bulk_out,
         transaction_id: 0,
-        chunk_size: chunk_size.get() as usize,
+        chunk_size: chunk_size.get(),
     };
 
     debug!("Opening PTP session");
-    interface.transact(CommandCode::OpenSession, &[SESSION], None)?;
+    interface.transact(CommandCode::OpenSession, &[SESSION], Phase::None)?;
 
     Ok(Transport(interface))
 }
@@ -67,16 +67,16 @@ pub struct Transport(Interface);
 
 impl Transport {
     pub fn command(&mut self, code: CommandCode, params: &[u32]) -> CoreResult<()> {
-        self.0.transact(code, params, None)?;
+        self.0.transact(code, params, Phase::None)?;
         Ok(())
     }
 
     pub fn read(&mut self, code: CommandCode, params: &[u32]) -> CoreResult<Vec<u8>> {
-        self.0.transact(code, params, None)
+        self.0.transact(code, params, Phase::Read)
     }
 
     pub fn write(&mut self, code: CommandCode, params: &[u32], data: &[u8]) -> CoreResult<()> {
-        self.0.transact(code, params, Some(data))?;
+        self.0.transact(code, params, Phase::Write(data))?;
         Ok(())
     }
 }
@@ -84,7 +84,7 @@ impl Transport {
 impl Drop for Transport {
     fn drop(&mut self) {
         debug!("Closing PTP session");
-        if let Err(e) = self.0.transact(CommandCode::CloseSession, &[], None) {
+        if let Err(e) = self.0.transact(CommandCode::CloseSession, &[], Phase::None) {
             error!("Failed to close PTP session: {e}");
         }
     }
@@ -96,7 +96,7 @@ struct Interface {
     bulk_in: u8,
     bulk_out: u8,
     transaction_id: u32,
-    chunk_size: usize,
+    chunk_size: u32,
 }
 
 impl Interface {
@@ -104,114 +104,87 @@ impl Interface {
         &mut self,
         code: CommandCode,
         params: &[u32],
-        data: Option<&[u8]>,
+        phase: Phase<'_>,
     ) -> CoreResult<Vec<u8>> {
         let transaction_id = self.transaction_id;
-
         trace!(
             "PTP tx={transaction_id}: code={code:?}, params={params:?}, data_len={}",
-            data.map_or(0, <[u8]>::len)
+            phase.data_len()
         );
 
-        trace!("PTP tx={transaction_id}: sending command header");
-        let mut payload = Vec::with_capacity(params.len() * 4);
-        for p in params {
-            p.try_write_ptp(&mut payload).map_err(PtpError::from)?;
-        }
-        self.write_container(ContainerType::Command, code, &payload, transaction_id)?;
-
-        if let Some(data) = data {
-            trace!(
-                "PTP tx={transaction_id}: sending payload ({} bytes)",
-                data.len()
-            );
-            self.write_container(ContainerType::Data, code, data, transaction_id)?;
-        }
-
-        let response = {
-            let mut response: CoreResult<Vec<u8>> = Ok(Vec::new());
-            loop {
-                trace!("PTP tx={transaction_id}: receiving response");
-                let (container, payload) = self.read_container()?;
-
-                match container.kind {
-                    ContainerType::Data => {
-                        trace!(
-                            "PTP tx={transaction_id}: received data container ({} bytes)",
-                            payload.len()
-                        );
-                        response = Ok(payload);
-                    }
-                    ContainerType::Response => {
-                        trace!(
-                            "PTP tx={transaction_id}: received response container (code={:x?})",
-                            container.code
-                        );
-
-                        if self.transaction_id != container.transaction_id {
-                            warn!(
-                                "PTP transaction ID mismatch: got {}, expected {}",
-                                container.transaction_id, self.transaction_id
-                            );
-                        }
-
-                        match container.code {
-                            ContainerCode::Response(ResponseCode::Ok) => {}
-                            ContainerCode::Response(resp) => {
-                                response = Err(PtpError::Response(resp).into());
-                            }
-                            ContainerCode::Command(cmd) => {
-                                response = Err(PtpError::Malformed(format!(
-                                    "response container carried command code {cmd:?}"
-                                ))
-                                .into());
-                            }
-                        }
-
-                        break;
-                    }
-                    _ => {
-                        warn!("Unexpected PTP container type: {:x?}", container.kind);
-                    }
-                }
-            }
-            response
-        };
+        let response = self.exchange(code, params, phase, transaction_id);
 
         self.transaction_id += 1;
         trace!(
             "PTP tx={transaction_id}: complete with response length {}",
-            response.as_ref().map_or(0, std::vec::Vec::len)
+            response.as_ref().map_or(0, Vec::len)
         );
 
         response
     }
 
-    fn write_container(
+    fn exchange(
         &self,
-        kind: ContainerType,
         code: CommandCode,
-        payload: &[u8],
+        params: &[u32],
+        phase: Phase<'_>,
         transaction_id: u32,
-    ) -> CoreResult<()> {
-        let container_info = ContainerInfo::new(kind, code, transaction_id, payload.len())?;
-        let mut buffer: Vec<u8> = container_info.try_into_ptp().map_err(PtpError::from)?;
+    ) -> CoreResult<Vec<u8>> {
+        trace!("PTP tx={transaction_id}: sending command header");
+        self.write_container(&command_container(code, params, transaction_id)?, &[])?;
 
-        let first_chunk_len = min(payload.len(), self.chunk_size - ContainerInfo::SIZE);
+        if let Phase::Write(data) = phase {
+            trace!(
+                "PTP tx={transaction_id}: sending payload ({} bytes)",
+                data.len()
+            );
+            let info = ContainerInfo::new(ContainerType::Data, code, transaction_id, data.len())?;
+            self.write_container(&info.try_into_ptp().map_err(PtpError::from)?, data)?;
+        }
+
+        let mut data = Vec::new();
+        loop {
+            trace!("PTP tx={transaction_id}: receiving response");
+            let (container, payload) = self.read_container()?;
+
+            match container.kind {
+                ContainerType::Data => {
+                    trace!(
+                        "PTP tx={transaction_id}: received data container ({} bytes)",
+                        payload.len()
+                    );
+                    data = payload;
+                }
+                ContainerType::Response => {
+                    trace!(
+                        "PTP tx={transaction_id}: received response container (code={:x?})",
+                        container.code
+                    );
+                    check_response(&container, transaction_id)?;
+                    return Ok(data);
+                }
+                _ => {
+                    warn!("Unexpected PTP container type: {:x?}", container.kind);
+                }
+            }
+        }
+    }
+
+    fn write_container(&self, header: &[u8], payload: &[u8]) -> CoreResult<()> {
+        let chunk_size = self.chunk_size as usize;
+        let first_chunk_len = min(payload.len(), chunk_size.saturating_sub(header.len()));
+        let mut buffer = Vec::with_capacity(header.len() + first_chunk_len);
+        buffer.extend_from_slice(header);
         buffer.extend_from_slice(&payload[..first_chunk_len]);
 
-        trace!(
-            "PTP write: {kind:?} container, code={code:?}, tx={transaction_id}, chunk_size={first_chunk_len}",
-        );
+        trace!("PTP write: initial chunk ({} bytes)", buffer.len());
         self.handle
-            .write_bulk(self.bulk_out, &buffer, Duration::ZERO)
-            .map_err(PtpError::Transport)?;
+            .write_bulk(self.bulk_out, &buffer, Duration::ZERO)?;
 
-        for chunk in payload[first_chunk_len..].chunks(self.chunk_size) {
+        for chunk in payload[first_chunk_len..].chunks(chunk_size) {
             trace!("PTP write: additional chunk ({} bytes)", chunk.len());
             self.handle
-                .write_bulk(self.bulk_out, chunk, Duration::ZERO)
-                .map_err(PtpError::Transport)?;
+                .write_bulk(self.bulk_out, chunk, Duration::ZERO)?;
         }
 
         Ok(())
@@ -222,8 +195,7 @@ impl Interface {
 
         let n = self
             .handle
-            .read_bulk(self.bulk_in, &mut stack_buf, Duration::ZERO)
-            .map_err(PtpError::Transport)?;
+            .read_bulk(self.bulk_in, &mut stack_buf, Duration::ZERO)?;
         let buf = &stack_buf[..n];
         trace!("PTP read: initial chunk ({n} bytes)");
 
@@ -251,14 +223,17 @@ impl Interface {
 
         while payload.len() < payload_len {
             let remaining = payload_len - payload.len();
-            let mut chunk = vec![0u8; min(remaining, self.chunk_size)];
+            let mut chunk = vec![0u8; min(remaining, self.chunk_size as usize)];
             let n = self
                 .handle
-                .read_bulk(self.bulk_in, &mut chunk, Duration::ZERO)
-                .map_err(PtpError::Transport)?;
+                .read_bulk(self.bulk_in, &mut chunk, Duration::ZERO)?;
             trace!("PTP read: additional chunk ({n} bytes)");
             if n == 0 {
-                break;
+                return Err(PtpError::Malformed(format!(
+                    "USB transfer ended after {} of {payload_len} bytes",
+                    payload.len()
+                ))
+                .into());
             }
             payload.extend_from_slice(&chunk[..n]);
         }

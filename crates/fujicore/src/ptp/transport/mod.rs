@@ -22,6 +22,22 @@ use wpd as imp;
 use crate::{CoreResult, UsbId, usb::FUJIFILM_VENDOR_ID};
 pub use imp::{Transport, TransportError};
 
+#[derive(Clone, Copy)]
+enum Phase<'a> {
+    None,
+    Read,
+    Write(&'a [u8]),
+}
+
+impl Phase<'_> {
+    const fn data_len(&self) -> usize {
+        match self {
+            Self::None | Self::Read => 0,
+            Self::Write(data) => data.len(),
+        }
+    }
+}
+
 pub struct Device {
     usb_id: UsbId,
     serial: Option<String>,

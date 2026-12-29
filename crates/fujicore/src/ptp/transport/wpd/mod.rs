@@ -25,10 +25,10 @@ use windows::{
     core::HSTRING,
 };
 
-use super::Device;
+use super::{Device, Phase};
 use crate::{
     CoreError, CoreResult, UsbId,
-    ptp::{CommandCode, PtpError, ResponseCode},
+    ptp::{CommandCode, PtpError, ResponseCode, response_result},
 };
 use com::{PortableDevice, Values};
 
@@ -68,58 +68,89 @@ pub fn open(device: &Device, chunk_size: NonZeroU32) -> CoreResult<Transport> {
     Ok(Transport {
         device,
         chunk_size: chunk_size.get(),
+        transaction_id: 1,
     })
 }
 
 pub struct Transport {
     device: PortableDevice,
     chunk_size: u32,
+    /// The driver numbers the real transactions, so this only numbers the log
+    /// lines.
+    transaction_id: u32,
 }
 
 impl Transport {
     pub fn command(&mut self, code: CommandCode, params: &[u32]) -> CoreResult<()> {
-        let parameters = operation(
-            &WPD_COMMAND_MTP_EXT_EXECUTE_COMMAND_WITHOUT_DATA_PHASE,
-            code,
-            params,
-        )?;
-        check_response(&self.device.send(&parameters)?)
+        self.transact(code, params, Phase::None)?;
+        Ok(())
     }
 
     pub fn read(&mut self, code: CommandCode, params: &[u32]) -> CoreResult<Vec<u8>> {
-        let parameters = operation(
-            &WPD_COMMAND_MTP_EXT_EXECUTE_COMMAND_WITH_DATA_TO_READ,
-            code,
-            params,
-        )?;
-        let results = self.device.send(&parameters)?;
-        let context = results.string(&WPD_PROPERTY_MTP_EXT_TRANSFER_CONTEXT)?;
-
-        let total = results
-            .u64(&WPD_PROPERTY_MTP_EXT_TRANSFER_TOTAL_DATA_SIZE)
-            .ok()
-            .filter(|&total| total != UNKNOWN_DATA_SIZE)
-            .and_then(|total| usize::try_from(total).ok());
-
-        let data = self.read_data(&context, total, self.transfer_len(&results));
-        finish(data, self.end_data_transfer(&context))
+        self.transact(code, params, Phase::Read)
     }
 
     pub fn write(&mut self, code: CommandCode, params: &[u32], data: &[u8]) -> CoreResult<()> {
-        let parameters = operation(
-            &WPD_COMMAND_MTP_EXT_EXECUTE_COMMAND_WITH_DATA_TO_WRITE,
-            code,
-            params,
-        )?;
-        parameters.set_u64(
-            &WPD_PROPERTY_MTP_EXT_TRANSFER_TOTAL_DATA_SIZE,
-            data.len() as u64,
-        )?;
-        let results = self.device.send(&parameters)?;
-        let context = results.string(&WPD_PROPERTY_MTP_EXT_TRANSFER_CONTEXT)?;
+        self.transact(code, params, Phase::Write(data))?;
+        Ok(())
+    }
 
-        let written = self.write_data(&context, data, self.transfer_len(&results));
-        finish(written, self.end_data_transfer(&context))
+    fn transact(
+        &mut self,
+        code: CommandCode,
+        params: &[u32],
+        phase: Phase<'_>,
+    ) -> CoreResult<Vec<u8>> {
+        let transaction_id = self.transaction_id;
+        trace!(
+            "PTP tx={transaction_id}: code={code:?}, params={params:?}, data_len={}",
+            phase.data_len()
+        );
+
+        let response = self.exchange(code, params, phase);
+
+        self.transaction_id += 1;
+        trace!(
+            "PTP tx={transaction_id}: complete with response length {}",
+            response.as_ref().map_or(0, Vec::len)
+        );
+
+        response
+    }
+
+    fn exchange(&self, code: CommandCode, params: &[u32], phase: Phase<'_>) -> CoreResult<Vec<u8>> {
+        let command = match phase {
+            Phase::None => &WPD_COMMAND_MTP_EXT_EXECUTE_COMMAND_WITHOUT_DATA_PHASE,
+            Phase::Read => &WPD_COMMAND_MTP_EXT_EXECUTE_COMMAND_WITH_DATA_TO_READ,
+            Phase::Write(_) => &WPD_COMMAND_MTP_EXT_EXECUTE_COMMAND_WITH_DATA_TO_WRITE,
+        };
+        let parameters = operation(command, code, params)?;
+        if let Phase::Write(data) = phase {
+            parameters.set_u64(
+                &WPD_PROPERTY_MTP_EXT_TRANSFER_TOTAL_DATA_SIZE,
+                data.len() as u64,
+            )?;
+        }
+
+        let results = self.device.send(&parameters)?;
+        if matches!(phase, Phase::None) {
+            check_response(&results)?;
+            return Ok(Vec::new());
+        }
+
+        let context = results.string(&WPD_PROPERTY_MTP_EXT_TRANSFER_CONTEXT)?;
+        let chunk = self.transfer_len(&results);
+        let data = if let Phase::Write(data) = phase {
+            self.write_data(&context, data, chunk).map(|()| Vec::new())
+        } else {
+            let total = results
+                .u64(&WPD_PROPERTY_MTP_EXT_TRANSFER_TOTAL_DATA_SIZE)
+                .ok()
+                .filter(|&total| total != UNKNOWN_DATA_SIZE)
+                .and_then(|total| usize::try_from(total).ok());
+            self.read_data(&context, total, chunk)
+        };
+        finish(data, self.end_data_transfer(&context))
     }
 
     /// The driver's optimal transfer size, capped by the camera's chunk size.
@@ -229,10 +260,7 @@ fn parse_usb_id(id: &str) -> Option<UsbId> {
         product: hex_after("pid_")?,
     })
 }
-
 fn operation(command: &PROPERTYKEY, code: CommandCode, params: &[u32]) -> CoreResult<Values> {
-    trace!("WPD transaction: code={code:?}, params={params:?}");
-
     let parameters = Values::for_command(command)?;
     parameters.set_u32(&WPD_PROPERTY_MTP_EXT_OPERATION_CODE, u16::from(code).into())?;
     parameters.set_u32_list(&WPD_PROPERTY_MTP_EXT_OPERATION_PARAMS, params)?;
@@ -244,11 +272,8 @@ fn check_response(results: &Values) -> CoreResult<()> {
     let code = u16::try_from(code)
         .map_err(|_| PtpError::Malformed(format!("invalid MTP response code 0x{code:08x}")))?;
 
-    match ResponseCode::try_from(code) {
-        Ok(ResponseCode::Ok) => Ok(()),
-        Ok(code) => Err(PtpError::Response(code).into()),
-        Err(_) => Err(PtpError::UnknownContainerCode(code).into()),
-    }
+    let code = ResponseCode::try_from(code).map_err(|_| PtpError::UnknownContainerCode(code))?;
+    response_result(code)
 }
 
 /// The response code arrives when the transfer ends, so a camera rejection
