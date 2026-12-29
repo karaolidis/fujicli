@@ -25,10 +25,10 @@ use windows::{
     core::HSTRING,
 };
 
+use super::Device;
 use crate::{
     CoreError, CoreResult, UsbId,
     ptp::{CommandCode, PtpError, ResponseCode},
-    usb::FUJIFILM_VENDOR_ID,
 };
 use com::{PortableDevice, Values};
 
@@ -37,69 +37,38 @@ const CLIENT_NAME: &str = "fujicli";
 /// MTP's "unknown size" marker, used for data phases of 4 GiB or more.
 const UNKNOWN_DATA_SIZE: u64 = u32::MAX as u64;
 
-pub struct Device {
-    id: String,
-    usb_id: UsbId,
-    serial: Option<String>,
-}
+pub type Locator = String;
 
-pub fn devices() -> CoreResult<Vec<Device>> {
+pub type TransportError = windows::core::Error;
+
+pub fn list() -> CoreResult<Vec<(UsbId, Locator)>> {
     let devices = com::device_ids()?
         .into_iter()
-        .filter_map(|id| {
-            let usb_id = parse_usb_id(&id).filter(|u| u.vendor == FUJIFILM_VENDOR_ID)?;
-            let serial = parse_serial(&id);
-            trace!("Found WPD device {id} ({usb_id}, serial {serial:?})");
-            Some(Device { id, usb_id, serial })
-        })
+        .filter_map(|id| Some((parse_usb_id(&id)?, id)))
         .collect();
 
     Ok(devices)
 }
 
-fn parse_usb_id(id: &str) -> Option<UsbId> {
-    let id = id.to_ascii_lowercase();
-    let hex_after = |marker: &str| {
-        let start = id.find(marker)? + marker.len();
-        u16::from_str_radix(id.get(start..start + 4)?, 16).ok()
-    };
-
-    Some(UsbId {
-        vendor: hex_after("vid_")?,
-        product: hex_after("pid_")?,
-    })
-}
-
 /// Windows generates an instance ID containing `&` for devices without a
 /// serial number.
-fn parse_serial(id: &str) -> Option<String> {
+pub fn serial(id: &str) -> Option<String> {
     let instance = id.split('#').nth(2)?;
     (!instance.is_empty() && !instance.contains('&')).then(|| instance.to_owned())
 }
 
-impl Device {
-    #[must_use]
-    pub const fn usb_id(&self) -> UsbId {
-        self.usb_id
-    }
+pub fn open(device: &Device, chunk_size: NonZeroU32) -> CoreResult<Transport> {
+    let client_info = Values::new()?;
+    client_info.set_str(&WPD_CLIENT_NAME, &HSTRING::from(CLIENT_NAME))?;
 
-    #[must_use]
-    pub fn serial(&self) -> Option<&str> {
-        self.serial.as_deref()
-    }
+    let id = &device.locator;
+    let device = PortableDevice::open(id, &client_info)?;
+    debug!("Opened WPD device {id}");
 
-    pub fn open(&self, chunk_size: NonZeroU32) -> CoreResult<Transport> {
-        let client_info = Values::new()?;
-        client_info.set_str(&WPD_CLIENT_NAME, &HSTRING::from(CLIENT_NAME))?;
-
-        let device = PortableDevice::open(&self.id, &client_info)?;
-        debug!("Opened WPD device {}", self.id);
-
-        Ok(Transport {
-            device,
-            chunk_size: chunk_size.get(),
-        })
-    }
+    Ok(Transport {
+        device,
+        chunk_size: chunk_size.get(),
+    })
 }
 
 pub struct Transport {
@@ -248,6 +217,19 @@ impl Transport {
     }
 }
 
+fn parse_usb_id(id: &str) -> Option<UsbId> {
+    let id = id.to_ascii_lowercase();
+    let hex_after = |marker: &str| {
+        let start = id.find(marker)? + marker.len();
+        u16::from_str_radix(id.get(start..start + 4)?, 16).ok()
+    };
+
+    Some(UsbId {
+        vendor: hex_after("vid_")?,
+        product: hex_after("pid_")?,
+    })
+}
+
 fn operation(command: &PROPERTYKEY, code: CommandCode, params: &[u32]) -> CoreResult<Values> {
     trace!("WPD transaction: code={code:?}, params={params:?}");
 
@@ -280,7 +262,7 @@ fn finish<T>(data: CoreResult<T>, end: CoreResult<()>) -> CoreResult<T> {
 
 #[cfg(test)]
 mod tests {
-    use super::{UsbId, parse_serial, parse_usb_id};
+    use super::{UsbId, parse_usb_id, serial};
 
     const ID: &str = r"\\?\usb#vid_04cb&pid_02fc#59353638383124052215e310219577#{6ac27878-a6fa-4155-ba85-f98f491d4f33}";
 
@@ -297,11 +279,11 @@ mod tests {
     #[test]
     fn parses_serial() {
         assert_eq!(
-            parse_serial(ID).as_deref(),
+            serial(ID).as_deref(),
             Some("59353638383124052215e310219577")
         );
         assert_eq!(
-            parse_serial(r"\\?\usb#vid_04cb&pid_02fc#5&1a2b3c4d&0&1#{guid}"),
+            serial(r"\\?\usb#vid_04cb&pid_02fc#5&1a2b3c4d&0&1#{guid}"),
             None
         );
     }

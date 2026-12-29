@@ -8,7 +8,7 @@ use log::trace;
 
 pub fn get_device_by_serial(serial: &str) -> anyhow::Result<Device> {
     transport::devices()
-        .context("enumerating USB devices")?
+        .context("enumerating cameras")?
         .into_iter()
         .find(|d| d.serial().is_some_and(|s| s.eq_ignore_ascii_case(serial)))
         .ok_or_else(|| anyhow!("no camera found with serial number {serial}"))
@@ -16,7 +16,7 @@ pub fn get_device_by_serial(serial: &str) -> anyhow::Result<Device> {
 
 fn supported_devices() -> anyhow::Result<impl Iterator<Item = Device>> {
     Ok(transport::devices()
-        .context("enumerating USB devices")?
+        .context("enumerating cameras")?
         .into_iter()
         .filter(|d| {
             let supported = Camera::probe(d);
@@ -29,7 +29,7 @@ fn supported_devices() -> anyhow::Result<impl Iterator<Item = Device>> {
 
 pub fn list_cameras() -> anyhow::Result<Vec<CameraInfoListItem>> {
     Ok(transport::devices()
-        .context("enumerating USB devices")?
+        .context("enumerating cameras")?
         .iter()
         .filter_map(CameraInfoListItem::from_device)
         .collect())
