@@ -17,6 +17,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 clap = { workspace = true, features = ["derive", "wrap_help"] }
 fujicore.workspace = true
+hex.workspace = true
 log.workspace = true
 log4rs.workspace = true
 ptp-cursor.workspace = true

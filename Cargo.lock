@@ -387,6 +387,7 @@ dependencies = [
  "anyhow",
  "clap",
  "fujicore",
+ "hex",
  "log",
  "log4rs",
  "ptp-cursor",

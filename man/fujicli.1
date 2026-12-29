@@ -150,6 +150,16 @@ Export or import a backup the way known models do.
 Dump the device information, USB mode, and battery level.
 .It Cm simulation
 Dump every simulation setting of every slot.
+.It Cm props Op Ar code ...
+Dump the raw value of each property as JSON, or the error reading it.
+Codes are in hexadecimal, such as
+.Ql d193 .
+With no codes, dump every property the camera reports.
+.It Cm set Ar code Ns = Ns Ar bytes ...
+Write raw values to properties and read them back.
+Codes and bytes are in hexadecimal, such as
+.Ql d18c=0100 .
+The writes happen in order in one session and stop at the first error.
 .El
 .El
 .Ss simulation (s)

@@ -26,6 +26,7 @@ exiftool = "0.3.1"
 fujicodegen = { path = "crates/fujicodegen" }
 fujicore = { path = "crates/fujicore" }
 heck = "0.5.0"
+hex = "0.4.3"
 log = "0.4.32"
 log4rs = "1.4.0"
 num_enum = "0.7.6"
