@@ -20,7 +20,7 @@ use libusb as imp;
 use wpd as imp;
 
 use crate::{CoreResult, UsbId, usb::FUJIFILM_VENDOR_ID};
-pub use imp::{Transport, TransportError};
+pub use imp::{Transport, TransportError, is_disconnect};
 
 #[derive(Clone, Copy)]
 enum Phase<'a> {

@@ -20,9 +20,12 @@ use windows::{
             WPD_PROPERTY_MTP_EXT_TRANSFER_NUM_BYTES_WRITTEN,
             WPD_PROPERTY_MTP_EXT_TRANSFER_TOTAL_DATA_SIZE,
         },
-        Foundation::PROPERTYKEY,
+        Foundation::{
+            E_ACCESSDENIED, E_INVALIDARG, E_NOTIMPL, E_OUTOFMEMORY, E_POINTER, ERROR_BUSY,
+            ERROR_NOT_SUPPORTED, PROPERTYKEY,
+        },
     },
-    core::HSTRING,
+    core::{HRESULT, HSTRING},
 };
 
 use super::{Device, Phase};
@@ -40,6 +43,23 @@ const UNKNOWN_DATA_SIZE: u64 = u32::MAX as u64;
 pub type Locator = String;
 
 pub type TransportError = windows::core::Error;
+
+#[must_use]
+pub const fn is_disconnect(error: &TransportError) -> bool {
+    const BUSY: HRESULT = ERROR_BUSY.to_hresult();
+    const NOT_SUPPORTED: HRESULT = ERROR_NOT_SUPPORTED.to_hresult();
+
+    !matches!(
+        error.code(),
+        E_ACCESSDENIED
+            | E_INVALIDARG
+            | E_NOTIMPL
+            | E_OUTOFMEMORY
+            | E_POINTER
+            | BUSY
+            | NOT_SUPPORTED
+    )
+}
 
 pub fn list() -> CoreResult<Vec<(UsbId, Locator)>> {
     let devices = com::device_ids()?

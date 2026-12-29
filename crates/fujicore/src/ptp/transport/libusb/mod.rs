@@ -15,6 +15,18 @@ const SESSION: u32 = 1;
 
 pub type TransportError = rusb::Error;
 
+#[must_use]
+pub const fn is_disconnect(error: &TransportError) -> bool {
+    !matches!(
+        error,
+        rusb::Error::InvalidParam
+            | rusb::Error::Access
+            | rusb::Error::Busy
+            | rusb::Error::Timeout
+            | rusb::Error::NotSupported
+    )
+}
+
 pub fn list() -> CoreResult<Vec<(UsbId, Locator)>> {
     Ok(super::usb::list()?)
 }
@@ -25,7 +37,7 @@ pub fn open(device: &Device, chunk_size: NonZeroU32) -> CoreResult<Transport> {
         .interfaces()
         .flat_map(|i| i.descriptors())
         .find(|x| x.class_code() == LIBUSB_CLASS_IMAGE)
-        .ok_or(CoreError::NoImagingInterface)?;
+        .ok_or(CoreError::NoPtpInterface)?;
 
     let interface = interface_descriptor.interface_number();
     debug!("Found interface {interface}");
@@ -37,7 +49,7 @@ pub fn open(device: &Device, chunk_size: NonZeroU32) -> CoreResult<Transport> {
                 ep.direction() == direction && ep.transfer_type() == rusb::TransferType::Bulk
             })
             .map(|x| x.address())
-            .ok_or(rusb::Error::NotFound)
+            .ok_or(CoreError::NoPtpInterface)
     };
 
     let bulk_in = find_endpoint(rusb::Direction::In)?;

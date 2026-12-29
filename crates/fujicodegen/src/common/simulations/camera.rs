@@ -734,7 +734,7 @@ fn generate_try_push(
                     if error.is_disconnect() {
                         return Err(error);
                     }
-                    log::warn!("flaky field `{}` rejected by camera ({error}); skipping", #id);
+                    log::warn!("Skipping flaky field `{}`: {error}", #id);
                 }
             }
         } else {

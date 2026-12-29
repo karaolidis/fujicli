@@ -6,7 +6,10 @@ use crate::{
     UsbId,
     features::{image::ImageError, simulation::SimulationError},
     input::OptionError,
-    ptp::{DevicePropCode, PtpError, transport::TransportError},
+    ptp::{
+        DevicePropCode, PtpError,
+        transport::{self, TransportError},
+    },
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -34,8 +37,8 @@ pub enum CoreError {
     #[error("device {0} is not supported")]
     DeviceUnsupported(UsbId),
 
-    #[error("no PTP imaging interface found on USB device")]
-    NoImagingInterface,
+    #[error("camera exposes no PTP interface")]
+    NoPtpInterface,
 
     #[error("camera does not support {0}")]
     Unsupported(Capability),
@@ -70,7 +73,7 @@ impl CoreError {
     pub const fn is_disconnect(&self) -> bool {
         matches!(
             self,
-            Self::NoImagingInterface | Self::Ptp(PtpError::Transport(_))
+            Self::Ptp(PtpError::Transport(error)) if transport::is_disconnect(error)
         )
     }
 }
