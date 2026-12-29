@@ -2,7 +2,7 @@ mod com;
 
 use std::{cmp::min, num::NonZeroU32};
 
-use log::{debug, trace};
+use log::{debug, error, trace};
 use windows::{
     Win32::{
         Devices::PortableDevices::{
@@ -248,6 +248,15 @@ impl Transport {
     }
 }
 
+impl Drop for Transport {
+    fn drop(&mut self) {
+        debug!("Closing WPD device");
+        if let Err(e) = self.device.close() {
+            error!("Failed to close WPD device: {e}");
+        }
+    }
+}
+
 fn parse_usb_id(id: &str) -> Option<UsbId> {
     let id = id.to_ascii_lowercase();
     let hex_after = |marker: &str| {
@@ -260,6 +269,7 @@ fn parse_usb_id(id: &str) -> Option<UsbId> {
         product: hex_after("pid_")?,
     })
 }
+
 fn operation(command: &PROPERTYKEY, code: CommandCode, params: &[u32]) -> CoreResult<Values> {
     let parameters = Values::for_command(command)?;
     parameters.set_u32(&WPD_PROPERTY_MTP_EXT_OPERATION_CODE, u16::from(code).into())?;

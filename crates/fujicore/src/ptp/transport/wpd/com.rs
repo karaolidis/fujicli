@@ -232,4 +232,10 @@ impl PortableDevice {
 
         Ok(results)
     }
+
+    pub fn close(&self) -> CoreResult<()> {
+        // SAFETY: The call takes no arguments.
+        unsafe { self.0.Close()? };
+        Ok(())
+    }
 }
